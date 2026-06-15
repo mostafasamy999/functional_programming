@@ -1,31 +1,29 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 // FP Core: CatalogState
 //
-// THE SINGLE SOURCE OF TRUTH for the entire catalog feature.
+// KEY PRINCIPLES:
 //
-// KEY FP PRINCIPLES DEMONSTRATED HERE:
+// 1. IMMUTABILITY — every field is final. copyWith returns a new instance.
 //
-// 1. IMMUTABILITY — every field is final. Nothing can be mutated in place.
-//    To "change" state, you produce a NEW CatalogState via copyWith.
-//    The old state is untouched — making time-travel and undo trivial.
+// 2. DERIVED DATA — filteredProducts, cartTotal, etc. are computed getters.
+//    They cannot go stale because they read directly from their source fields.
 //
-// 2. DERIVED DATA, NEVER STORED TWICE — cartTotal, filteredProducts, and
-//    paginatedProducts are computed getters. They cannot go out of sync
-//    with their sources because they ARE their sources, recalculated on demand.
+// 3. REAL SERVER PAGINATION — allProducts accumulates pages as they arrive
+//    from the server. hasMore and nextPage come from the server response.
+//    The old fake "take(page * size)" trick is gone.
 //
-// 3. PURE FUNCTIONS — the filter/sort pipeline is a chain of pure functions.
-//    Same inputs → always same outputs. No hidden dependencies on 'this'.
-//    Each function can be tested in isolation with no widget setup.
+// 4. SEPARATE LOADING STATES:
+//    • loadState covers initial load (full-screen spinner / error).
+//    • isLoadingMore / loadMoreError cover the bottom-of-list experience.
+//    They are independent so the UI can render them separately.
 //
-// 4. UNDO FOR FREE — history is just List<CatalogState>. Every mutation pushes
-//    the previous state before replacing it. Undo = pop last. No per-action
-//    serialization needed. Works for EVERY operation automatically.
+// 5. UNDO FOR FREE — every undoable action pushes the whole state to history.
 // ═══════════════════════════════════════════════════════════════════════════════
 
 import 'package:equatable/equatable.dart';
 import 'product.dart';
 
-// ─── Sealed state wrapper (loading / error / data) ──────────────────────────
+// ─── Sealed load state (initial page) ────────────────────────────────────────
 
 sealed class CatalogLoadState extends Equatable {
   const CatalogLoadState();
@@ -56,15 +54,13 @@ final class CatalogReady extends CatalogLoadState {
   List<Object?> get props => [];
 }
 
-// ─── The actual state record ─────────────────────────────────────────────────
-
-const int kPageSize = 8;
+// ─── State ───────────────────────────────────────────────────────────────────
 
 class CatalogState extends Equatable {
   const CatalogState({
     this.loadState = const CatalogInitial(),
     this.allProducts = const [],
-    this.pendingEdits = const {},  // local edits overlaid on allProducts
+    this.pendingEdits = const {},
     this.searchQuery = '',
     this.selectedCategory,
     this.sortBy = SortOption.nameAsc,
@@ -72,52 +68,60 @@ class CatalogState extends Equatable {
     this.isSelectionMode = false,
     this.favoriteIds = const {},
     this.cartQuantities = const {},
-    this.currentPage = 1,
-    this.history = const [],       // previous states — undo pops from here
+    // ── Real server pagination fields ──────────────────────────────────────
+    this.nextPage = 1,       // next page number to request from server
+    this.hasMore = false,    // set by server; false until first page loads
+    this.isLoadingMore = false,
+    this.loadMoreError,
+    // ── Undo ──────────────────────────────────────────────────────────────
+    this.history = const [],
   });
 
   final CatalogLoadState loadState;
 
-  // ── RAW DATA (the only true sources) ────────────────────────────────────────
+  // ── RAW DATA ──────────────────────────────────────────────────────────────
+  // Grows as pages arrive. Each loadMore() appends a new page here.
   final List<Product> allProducts;
 
-  // Pending local edits: productId → edited Product.
-  // The original in allProducts is NEVER touched.
+  // Overlay of local edits. Original allProducts is never modified.
   final Map<String, Product> pendingEdits;
 
-  // ── FILTER / SEARCH / SORT INPUTS ───────────────────────────────────────────
+  // ── FILTER / SORT INPUTS ──────────────────────────────────────────────────
   final String searchQuery;
-  final String? selectedCategory; // null = All
+  final String? selectedCategory;
   final SortOption sortBy;
 
-  // ── SELECTION ───────────────────────────────────────────────────────────────
+  // ── SELECTION ─────────────────────────────────────────────────────────────
   final Set<String> selectedIds;
   final bool isSelectionMode;
 
-  // ── FAVOURITES ───────────────────────────────────────────────────────────────
+  // ── FAVOURITES ────────────────────────────────────────────────────────────
   final Set<String> favoriteIds;
 
-  // ── CART ─────────────────────────────────────────────────────────────────────
+  // ── CART ──────────────────────────────────────────────────────────────────
   final Map<String, int> cartQuantities;
 
-  // ── PAGINATION ───────────────────────────────────────────────────────────────
-  final int currentPage;
+  // ── REAL SERVER PAGINATION ────────────────────────────────────────────────
+  final int nextPage;
+  final bool hasMore;
+  final bool isLoadingMore;
+  final String? loadMoreError; // non-null when the last loadMore() failed
 
-  // ── UNDO HISTORY ─────────────────────────────────────────────────────────────
+  // ── UNDO ──────────────────────────────────────────────────────────────────
   final List<CatalogState> history;
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // DERIVED GETTERS — computed, never stored.
-  //
-  // These CANNOT get out of sync because they recalculate every time.
-  // In the OOP version, the equivalent fields are stored separately and
-  // must be manually kept in sync — a constant source of bugs.
+  // DERIVED GETTERS
   // ═══════════════════════════════════════════════════════════════════════════
 
   // Applies pending local edits as a view-layer overlay.
-  List<Product> get effectiveProducts => allProducts.map((p) => pendingEdits[p.id] ?? p).toList();
+  List<Product> get effectiveProducts =>
+      allProducts.map((p) => pendingEdits[p.id] ?? p).toList();
 
-  // Applies search → category filter → sort. Pure pipeline.
+  // Applies client-side search → category filter → sort on ALL accumulated pages.
+  // Note: filters run on whatever pages have been loaded so far. If the user
+  // applies a filter before all pages arrive, only loaded products are searched.
+  // A production app would re-fetch page 1 with server-side filter params instead.
   List<Product> get filteredProducts {
     var result = effectiveProducts;
 
@@ -137,21 +141,15 @@ class CatalogState extends Equatable {
     return _sorted(result, sortBy);
   }
 
-  // Applies pagination on top of filtered results.
-  List<Product> get paginatedProducts =>
-      filteredProducts.take(currentPage * kPageSize).toList();
-
-  bool get hasMore => filteredProducts.length > currentPage * kPageSize;
-
-  // Cart total derived from cartQuantities + effective prices.
-  // Recomputed each time — ALWAYS reflects current (possibly locally-edited) prices.
+  // Cart total — always recomputed from effective prices. Never stale.
   double get cartTotal {
     double total = 0.0;
     for (final entry in cartQuantities.entries) {
       final product = effectiveProducts.firstWhere(
         (p) => p.id == entry.key,
         orElse: () => const Product(
-            id: '', name: '', category: '', price: 0, rating: 0, reviewCount: 0, description: ''),
+            id: '', name: '', category: '', price: 0,
+            rating: 0, reviewCount: 0, description: ''),
       );
       total += product.price * entry.value;
     }
@@ -166,10 +164,7 @@ class CatalogState extends Equatable {
   bool canUndo() => history.isNotEmpty;
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // copyWith — the only way to "mutate" state.
-  //
-  // Returns a brand-new CatalogState. The original is NEVER changed.
-  // This is what makes time-travel debugging and undo trivial.
+  // copyWith
   // ═══════════════════════════════════════════════════════════════════════════
 
   CatalogState copyWith({
@@ -184,7 +179,11 @@ class CatalogState extends Equatable {
     bool? isSelectionMode,
     Set<String>? favoriteIds,
     Map<String, int>? cartQuantities,
-    int? currentPage,
+    int? nextPage,
+    bool? hasMore,
+    bool? isLoadingMore,
+    String? loadMoreError,
+    bool clearLoadMoreError = false,
     List<CatalogState>? history,
   }) =>
       CatalogState(
@@ -199,7 +198,10 @@ class CatalogState extends Equatable {
         isSelectionMode: isSelectionMode ?? this.isSelectionMode,
         favoriteIds: favoriteIds ?? this.favoriteIds,
         cartQuantities: cartQuantities ?? this.cartQuantities,
-        currentPage: currentPage ?? this.currentPage,
+        nextPage: nextPage ?? this.nextPage,
+        hasMore: hasMore ?? this.hasMore,
+        isLoadingMore: isLoadingMore ?? this.isLoadingMore,
+        loadMoreError: clearLoadMoreError ? null : (loadMoreError ?? this.loadMoreError),
         history: history ?? this.history,
       );
 
@@ -215,16 +217,16 @@ class CatalogState extends Equatable {
         isSelectionMode,
         favoriteIds,
         cartQuantities,
-        currentPage,
+        nextPage,
+        hasMore,
+        isLoadingMore,
+        loadMoreError,
         history,
       ];
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// PURE FUNCTIONS — no state captured, no side effects.
-//
-// These can be unit-tested with a single function call.
-// Pass in a list, get back a new sorted list. Nothing else happens.
+// PURE FUNCTIONS — no state, no side effects, directly testable.
 // ═══════════════════════════════════════════════════════════════════════════════
 
 List<Product> _sorted(List<Product> products, SortOption sort) {
@@ -244,13 +246,16 @@ List<Product> sortProducts(List<Product> products, SortOption sort) =>
     _sorted(products, sort);
 
 List<Product> filterByCategory(List<Product> products, String? category) =>
-    category == null ? products : products.where((p) => p.category == category).toList();
+    category == null
+        ? products
+        : products.where((p) => p.category == category).toList();
 
 List<Product> searchProducts(List<Product> products, String query) {
   if (query.isEmpty) return products;
   final q = query.toLowerCase();
   return products
       .where((p) =>
-          p.name.toLowerCase().contains(q) || p.description.toLowerCase().contains(q))
+          p.name.toLowerCase().contains(q) ||
+          p.description.toLowerCase().contains(q))
       .toList();
 }

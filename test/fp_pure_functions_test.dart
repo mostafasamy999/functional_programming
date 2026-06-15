@@ -196,10 +196,10 @@ void main() {
   group('CatalogState immutability', () {
     test('copyWith does not mutate the original', () {
       final original = _stateWith(_products);
-      original.copyWith(searchQuery: 'new query', currentPage: 5);
+      original.copyWith(searchQuery: 'new query', nextPage: 5);
 
       expect(original.searchQuery, '');
-      expect(original.currentPage, 1);
+      expect(original.nextPage, 1); // default nextPage is 1
     });
 
     test('pendingEdits overlay does not touch allProducts', () {
