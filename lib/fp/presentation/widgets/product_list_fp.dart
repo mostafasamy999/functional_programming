@@ -15,15 +15,20 @@ class ProductListFp extends StatelessWidget {
       builder: (context, state) {
         final cubit = context.read<CatalogCubit>();
 
+        // ── Initial load states ──────────────────────────────────────────────
         return switch (state.loadState) {
           CatalogInitial() ||
           CatalogLoading() when state.allProducts.isEmpty =>
             const Center(child: CircularProgressIndicator()),
+
           CatalogError(:final message) when state.allProducts.isEmpty =>
             ErrorStateFp(
               message: message,
               onRetry: () => cubit.loadProducts(),
             ),
+
+          // CatalogReady OR CatalogLoading-during-refresh (products already exist):
+          // show the list either way.
           _ => _buildList(context, state, cubit),
         };
       },
@@ -32,27 +37,28 @@ class ProductListFp extends StatelessWidget {
 
   Widget _buildList(
       BuildContext context, CatalogState state, CatalogCubit cubit) {
-    final items = state.paginatedProducts;
+    final items = state.filteredProducts; // ALL accumulated + filtered products
 
     if (items.isEmpty) {
       return const EmptyStateFp(message: 'No products match your filters.');
     }
 
+    // The bottom slot is either: spinner, error-with-retry, or absent.
+    final hasBottomSlot =
+        state.hasMore || state.isLoadingMore || state.loadMoreError != null;
+
     return RefreshIndicator(
       onRefresh: () => cubit.loadProducts(isRefresh: true),
       child: ListView.builder(
         padding: const EdgeInsets.all(12),
-        itemCount: items.length + (state.hasMore ? 1 : 0),
+        itemCount: items.length + (hasBottomSlot ? 1 : 0),
         itemBuilder: (context, index) {
+          // ── Bottom slot ────────────────────────────────────────────────────
           if (index == items.length) {
-            WidgetsBinding.instance
-                .addPostFrameCallback((_) => cubit.loadMore());
-            return const Padding(
-              padding: EdgeInsets.all(16),
-              child: Center(child: CircularProgressIndicator()),
-            );
+            return _BottomSlot(state: state, cubit: cubit);
           }
 
+          // ── Product card ───────────────────────────────────────────────────
           final p = items[index];
           return ProductCardFp(
             product: p,
@@ -74,9 +80,11 @@ class ProductListFp extends StatelessWidget {
               final isFav = state.favoriteIds.contains(p.id);
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text(
-                      isFav ? 'Removed from favourites' : 'Added to favourites'),
-                  action: SnackBarAction(label: 'Undo', onPressed: cubit.undo),
+                  content: Text(isFav
+                      ? 'Removed from favourites'
+                      : 'Added to favourites'),
+                  action:
+                      SnackBarAction(label: 'Undo', onPressed: cubit.undo),
                   duration: const Duration(seconds: 3),
                 ),
               );
@@ -167,10 +175,67 @@ class ProductListFp extends StatelessWidget {
           ],
         ),
       ),
-    // Fix: dispose controllers only AFTER the sheet closes, not immediately.
     ).whenComplete(() {
       nameCtrl.dispose();
       priceCtrl.dispose();
     });
+  }
+}
+
+// ─── Bottom slot widget ───────────────────────────────────────────────────────
+// Handles three distinct states at the end of the list.
+
+class _BottomSlot extends StatelessWidget {
+  const _BottomSlot({required this.state, required this.cubit});
+
+  final CatalogState state;
+  final CatalogCubit cubit;
+
+  @override
+  Widget build(BuildContext context) {
+    // Priority 1: a previous loadMore() failed — show inline error + retry.
+    if (state.loadMoreError != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 24),
+        child: Row(
+          children: [
+            const Icon(Icons.error_outline, color: Colors.red, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                state.loadMoreError!,
+                style: const TextStyle(color: Colors.red, fontSize: 13),
+              ),
+            ),
+            TextButton(
+              onPressed: cubit.loadMore,
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Priority 2: loadMore() is in flight — show spinner.
+    if (state.isLoadingMore) {
+      return const Padding(
+        padding: EdgeInsets.all(20),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    // Priority 3: server says there is a next page and we are not loading yet.
+    // Trigger the fetch AFTER the frame to avoid calling cubit during build.
+    if (state.hasMore) {
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => cubit.loadMore());
+      return const Padding(
+        padding: EdgeInsets.all(20),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    // Should not be reached (hasBottomSlot guard in _buildList), but safe fallback.
+    return const SizedBox.shrink();
   }
 }

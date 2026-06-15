@@ -2,24 +2,17 @@
 // FP Cubit: CatalogCubit
 //
 // RESPONSIBILITIES:
-//   1. Side-effect boundary — the ONLY place async/IO happens.
+//   1. Side-effect boundary — the ONLY place async / IO happens.
 //   2. State transition orchestrator — maps user intents to new states.
 //
-// KEY FP PRINCIPLES:
-//
-//   • Every method transforms (state → newState) using copyWith.
-//     No mutation ever occurs.
-//
-//   • Undo push happens in one place: _pushHistory().
-//     Every undoable action calls _pushHistory() BEFORE modifying state.
-//     This is impossible to forget for "some" actions — it's a pattern, not
-//     a manually-maintained list (unlike the OOP version).
-//
-//   • Business logic is expressed as: "given current state, produce next state."
-//     This makes every method unit-testable without Flutter or a widget tree.
-//
-//   • UI does NOT call business logic. UI calls cubit methods. Cubit methods
-//     emit new states. UI reads state — it never writes it.
+// PAGINATION DESIGN:
+//   • loadProducts()  → always fetches page 1. Replaces allProducts.
+//   • loadMore()      → fetches the next page. Appends to allProducts.
+//   • hasMore / nextPage come from the server response (PageResult).
+//   • isLoadingMore is a separate flag so the full-screen loader and the
+//     bottom-of-list loader can be styled independently.
+//   • loadMoreError holds the message if loadMore() fails. The full-screen
+//     error (CatalogError) only triggers when the very first page fails.
 // ═══════════════════════════════════════════════════════════════════════════════
 
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -30,52 +23,84 @@ import 'package:functional_programming/shared/mock_data.dart';
 class CatalogCubit extends Cubit<CatalogState> {
   CatalogCubit() : super(const CatalogState());
 
-  // ── Helper: pushes current state into history before a mutation ─────────────
+  // ── Helper: push current state to history before any undoable change ─────────
   CatalogState _pushHistory(CatalogState current) =>
       current.copyWith(history: [...current.history, current]);
 
-  // ─── Loading ────────────────────────────────────────────────────────────────
+  // ─── Initial / refresh load ──────────────────────────────────────────────────
 
   Future<void> loadProducts({bool isRefresh = false}) async {
+    // Show full-screen spinner. Keep existing products visible during refresh
+    // so the user doesn't see a blank screen while waiting.
     emit(state.copyWith(loadState: const CatalogLoading()));
+
     try {
-      final mocks = await fetchProducts();
-      final products = mocks.map(productFromMock).toList();
+      final page = await fetchProductPage(page: 1);
+      final products = page.items.map(productFromMock).toList();
+
       emit(state.copyWith(
         loadState: const CatalogReady(),
-        allProducts: products,
-        // On refresh, clear pending edits too — the server is the source of truth.
+        allProducts: products,           // replace, not append
         pendingEdits: isRefresh ? {} : state.pendingEdits,
-        currentPage: 1,
-        // Clear history on refresh (can't undo past a data reset).
+        nextPage: 2,                     // page 1 done → next is page 2
+        hasMore: page.hasNextPage,       // from server
+        isLoadingMore: false,
+        clearLoadMoreError: true,
         history: isRefresh ? [] : state.history,
       ));
     } catch (e) {
+      // Full-screen error: only shown when page 1 completely fails.
       emit(state.copyWith(loadState: CatalogError(e.toString())));
     }
   }
 
-  // ─── Pagination ──────────────────────────────────────────────────────────────
+  // ─── Load next page (append) ─────────────────────────────────────────────────
 
-  void loadMore() {
-    if (!state.hasMore) return;
-    emit(state.copyWith(currentPage: state.currentPage + 1));
+  Future<void> loadMore() async {
+    // Guard: never start a second request while one is running, and stop
+    // if the server already told us there are no more pages.
+    if (state.isLoadingMore || !state.hasMore) return;
+
+    // Show the bottom spinner. Keep all existing products — only the footer changes.
+    emit(state.copyWith(
+      isLoadingMore: true,
+      clearLoadMoreError: true,
+    ));
+
+    try {
+      final page = await fetchProductPage(page: state.nextPage);
+      final newProducts = [
+        ...state.allProducts,
+        ...page.items.map(productFromMock),
+      ];
+
+      emit(state.copyWith(
+        allProducts: newProducts,        // append to existing
+        nextPage: state.nextPage + 1,
+        hasMore: page.hasNextPage,       // from server
+        isLoadingMore: false,
+      ));
+    } catch (e) {
+      // Bottom-of-list error. Does NOT replace the whole screen.
+      // The user sees the list + a "Failed to load, tap to retry" slot.
+      emit(state.copyWith(
+        isLoadingMore: false,
+        loadMoreError: 'Failed to load more. Tap to retry.',
+      ));
+    }
   }
 
   // ─── Search / Filter / Sort ──────────────────────────────────────────────────
-  // These are pure transforms: they do nothing except produce a new state.
-  // No async, no side effects, no UI code.
+  // Pure transforms: produce a new state, no async, no side effects.
 
   void updateSearch(String query) {
-    // Reset to page 1 when search changes — always correct, impossible to forget.
-    emit(state.copyWith(searchQuery: query, currentPage: 1));
+    emit(state.copyWith(searchQuery: query));
   }
 
   void selectCategory(String? category) {
     emit(state.copyWith(
       selectedCategory: category,
       clearCategory: category == null,
-      currentPage: 1,
     ));
   }
 
@@ -86,7 +111,6 @@ class CatalogCubit extends Cubit<CatalogState> {
   // ─── Multi-selection ─────────────────────────────────────────────────────────
 
   void toggleSelection(String id) {
-    // Every branch uses setState — impossible to have the missing-setState bug.
     final newSelected = Set<String>.from(state.selectedIds);
     if (newSelected.contains(id)) {
       newSelected.remove(id);
@@ -103,10 +127,9 @@ class CatalogCubit extends Cubit<CatalogState> {
     emit(state.copyWith(selectedIds: {}, isSelectionMode: false));
   }
 
-  // ─── Favourites ─────────────────────────────────────────────────────────────
+  // ─── Favourites ──────────────────────────────────────────────────────────────
 
   void toggleFavorite(String id) {
-    // Push history BEFORE the change — undo will restore this exact state.
     final withHistory = _pushHistory(state);
     final newFavs = Set<String>.from(state.favoriteIds);
     if (newFavs.contains(id)) {
@@ -117,10 +140,9 @@ class CatalogCubit extends Cubit<CatalogState> {
     emit(withHistory.copyWith(favoriteIds: newFavs));
   }
 
-  // ─── Cart ────────────────────────────────────────────────────────────────────
+  // ─── Cart ─────────────────────────────────────────────────────────────────────
 
   void addToCart(String productId) {
-    // Push history — cart changes are now also undoable, with ZERO extra code.
     final withHistory = _pushHistory(state);
     final newCart = Map<String, int>.from(state.cartQuantities);
     newCart[productId] = (newCart[productId] ?? 0) + 1;
@@ -142,13 +164,7 @@ class CatalogCubit extends Cubit<CatalogState> {
   // ─── Local edits ─────────────────────────────────────────────────────────────
 
   void editProductLocally(String id, String newName, double newPrice) {
-    // Push history — edit is undoable.
     final withHistory = _pushHistory(state);
-
-    // We overlay the edit on top of the original product.
-    // The original in allProducts is NEVER touched.
-    // cartTotal will automatically reflect the new price because it reads
-    // from effectiveProducts (which applies pendingEdits).
     final original = state.allProducts.firstWhere((p) => p.id == id);
     final edited = original.copyWith(name: newName, price: newPrice);
     final newEdits = Map<String, Product>.from(state.pendingEdits);
@@ -162,13 +178,10 @@ class CatalogCubit extends Cubit<CatalogState> {
     emit(withHistory.copyWith(pendingEdits: newEdits));
   }
 
-  // ─── Undo ────────────────────────────────────────────────────────────────────
+  // ─── Undo ─────────────────────────────────────────────────────────────────────
 
   void undo() {
     if (state.history.isEmpty) return;
-    // Restore the ENTIRE previous state — not just one field.
-    // This works for every undoable action automatically.
-    final previous = state.history.last;
-    emit(previous);
+    emit(state.history.last);
   }
 }

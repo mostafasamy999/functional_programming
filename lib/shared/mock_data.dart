@@ -71,11 +71,67 @@ List<MockProduct> buildMockProducts() => [
       MockProduct(id: 'p24', name: 'Coffee Mug "null.safety"', category: 'Accessories', price: 19.99, rating: 4.9, reviewCount: 333, description: 'Holds 350ml of liquid motivation.'),
     ];
 
-// Simulates the latency of a real API call.
+// ─── Pagination response ──────────────────────────────────────────────────────
+
+class PageResult {
+  const PageResult({
+    required this.items,
+    required this.page,
+    required this.totalPages,
+    required this.hasNextPage,
+  });
+
+  final List<MockProduct> items;
+  final int page;
+  final int totalPages;
+  final bool hasNextPage;
+}
+
+// ─── Simulated API calls ──────────────────────────────────────────────────────
+
+const int kServerPageSize = 8;
+
+// Used by the OOP version — returns all products at once.
 Future<List<MockProduct>> fetchProducts({bool shouldFail = false}) async {
-  await Future.delayed(const Duration(milliseconds: 900));
+  await Future.delayed(const Duration(seconds: 3));
   if (shouldFail) throw Exception('Network error: failed to load products.');
   return buildMockProducts();
+}
+
+// Used by the FP version — real server-side pagination.
+// page is 1-based. Throws on network error.
+Future<PageResult> fetchProductPage({
+  required int page,
+  bool shouldFail = false,
+}) async {
+  // Initial page feels slower (skeleton screen); subsequent pages are quick.
+  final delay = page == 1
+      ? const Duration(seconds: 3)
+      : const Duration(milliseconds: 1200);
+  await Future.delayed(delay);
+
+  if (shouldFail) throw Exception('Network error: could not load page $page.');
+
+  final all = buildMockProducts();
+  final totalPages = (all.length / kServerPageSize).ceil();
+  final start = (page - 1) * kServerPageSize;
+
+  if (start >= all.length) {
+    return PageResult(
+      items: const [],
+      page: page,
+      totalPages: totalPages,
+      hasNextPage: false,
+    );
+  }
+
+  final end = (start + kServerPageSize).clamp(0, all.length);
+  return PageResult(
+    items: all.sublist(start, end),
+    page: page,
+    totalPages: totalPages,
+    hasNextPage: end < all.length,
+  );
 }
 
 const List<String> kCategories = [
