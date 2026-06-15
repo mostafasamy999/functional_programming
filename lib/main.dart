@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:functional_programming/dynamic_form/presentation/screens/dynamic_form_screen.dart';
 import 'package:functional_programming/fp/presentation/screens/catalog_screen_fp.dart';
 import 'package:functional_programming/oop/catalog_screen_oop.dart';
 
@@ -79,6 +80,24 @@ class HomeScreen extends StatelessWidget {
                 buttonLabel: 'Open FP version',
                 onTap: () => Navigator.push(context,
                     MaterialPageRoute(builder: (_) => const CatalogScreenFp())),
+              ),
+              const SizedBox(height: 20),
+              _VersionCard(
+                color: const Color(0xFF2E7D32),
+                icon: Icons.dynamic_form,
+                title: 'Dynamic Form',
+                subtitle: 'Cubit + mock API fields',
+                bullets: const [
+                  'Fields loaded from a mock API response',
+                  'No hardcoded form fields in the UI',
+                  'Validation lives entirely in the Cubit',
+                  'BlocListener drives focus — no GlobalKey',
+                  'Controllers & FocusNodes keyed by field id',
+                  'Scales to any number of API-driven fields',
+                ],
+                buttonLabel: 'Open Dynamic Form',
+                onTap: () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const DynamicFormScreen())),
               ),
               const SizedBox(height: 20),
               const _ArchitectureNote(),
