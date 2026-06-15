@@ -1,11 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 // OOP / IMPERATIVE VERSION — Product Catalog
 //
-// This is how most Flutter developers write a feature when they start out.
-// It is NOT intentionally bad code — it represents real, working code that
-// grows naturally over time as requirements are added. The problems arise
-// gradually, and each one alone seems harmless.
-//
 // PROBLEMS deliberately shown (look for ⚠️ markers):
 //   1. Triple-copy state: allProducts → filteredProducts → displayedProducts
 //   2. Derived value stored as field: _cartTotal can diverge from reality
@@ -17,23 +12,10 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 
 import 'package:flutter/material.dart';
+import 'package:functional_programming/oop/sort_option_oop.dart';
+import 'package:functional_programming/oop/widgets/category_chip_oop.dart';
+import 'package:functional_programming/oop/widgets/product_card_oop.dart';
 import 'package:functional_programming/shared/mock_data.dart';
-
-// ─── Sort option enum ─────────────────────────────────────────────────────────
-
-enum SortOptionOop { nameAsc, nameDsc, priceAsc, priceDsc, ratingDsc }
-
-extension SortOptionOopLabel on SortOptionOop {
-  String get label => switch (this) {
-        SortOptionOop.nameAsc => 'Name A→Z',
-        SortOptionOop.nameDsc => 'Name Z→A',
-        SortOptionOop.priceAsc => 'Price ↑',
-        SortOptionOop.priceDsc => 'Price ↓',
-        SortOptionOop.ratingDsc => 'Top Rated',
-      };
-}
-
-// ─── Screen ───────────────────────────────────────────────────────────────────
 
 class CatalogScreenOop extends StatefulWidget {
   const CatalogScreenOop({super.key});
@@ -63,20 +45,17 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
   Set<String> _favoriteIds = {};
 
   // ⚠️ PROBLEM 3: Undo stack only covers SOME actions.
-  //    Added for favorites and selections, but NOT for cart changes
-  //    (easy to forget when you add features incrementally).
+  //    Added for favorites and selections, but NOT for cart changes.
   final List<Map<String, dynamic>> _undoStack = [];
 
   // ignore: prefer_final_fields
   Set<String> _selectedIds = {};
   bool _isSelectionMode = false;
 
-  // Filter / search / sort state
   String _searchQuery = '';
-  String? _selectedCategory; // null = All
+  String? _selectedCategory;
   SortOptionOop _sortBy = SortOptionOop.nameAsc;
 
-  // Pagination
   static const int _pageSize = 8;
   int _currentPage = 1;
   bool _hasMore = true;
@@ -84,34 +63,24 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
   bool _isLoading = false;
   String? _error;
 
-  // ─── Lifecycle ──────────────────────────────────────────────────────────────
-
   @override
   void initState() {
     super.initState();
     _loadProducts();
   }
 
-  // ─── Data loading ───────────────────────────────────────────────────────────
-
   Future<void> _loadProducts({bool isRefresh = false}) async {
     setState(() {
       _isLoading = true;
       _error = null;
     });
-
     try {
       final products = await fetchProducts();
       setState(() {
         _allProducts = products;
         _isLoading = false;
-        if (isRefresh) {
-          // ⚠️ PROBLEM 4: Refresh resets the page counter, but _currentPage
-          //    was already modified by scrolling. If filters are active, the
-          //    displayed slice can show the wrong segment of results.
-          _currentPage = 1;
-        }
-        _applyFilters(); // must not forget this
+        if (isRefresh) _currentPage = 1;
+        _applyFilters();
       });
     } catch (e) {
       setState(() {
@@ -121,11 +90,8 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
     }
   }
 
-  // ─── Filtering / sorting ────────────────────────────────────────────────────
-
-  // ⚠️ PROBLEM 5: This 35-line method lives INSIDE the widget state.
-  //    You cannot call it from a test without instantiating a widget.
-  //    Logic and UI are tightly coupled.
+  // ⚠️ PROBLEM 5: This method lives INSIDE the widget state.
+  //    You cannot call it from a unit test without instantiating a widget.
   void _applyFilters() {
     var result = List<MockProduct>.from(_allProducts);
 
@@ -151,8 +117,6 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
         });
 
     // ⚠️ PROBLEM 6: _currentPage is NOT reset here.
-    //    If the user is on page 3 and then applies a new filter that returns
-    //    only 5 results, displayedProducts will be EMPTY (page 3 of 5 items).
     _filteredProducts = result;
     _displayedProducts = result.take(_currentPage * _pageSize).toList();
     _hasMore = result.length > _currentPage * _pageSize;
@@ -170,7 +134,7 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
   void _onSearchChanged(String query) {
     setState(() {
       _searchQuery = query;
-      _currentPage = 1; // reset here but not in _applyFilters ⚠️
+      _currentPage = 1;
       _applyFilters();
     });
   }
@@ -190,11 +154,8 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
     });
   }
 
-  // ─── Favorites ──────────────────────────────────────────────────────────────
-
   void _toggleFavorite(String id) {
     final wasFavorite = _favoriteIds.contains(id);
-    // ⚠️ Undo IS tracked here (for favorites).
     _undoStack.add({'type': 'favorite', 'id': id, 'was': wasFavorite});
     setState(() {
       if (wasFavorite) {
@@ -206,16 +167,11 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
     _showUndoSnackbar('Favorite ${wasFavorite ? 'removed' : 'added'}');
   }
 
-  // ─── Multi-selection ────────────────────────────────────────────────────────
-
   void _toggleSelection(String id) {
-    // ⚠️ PROBLEM 7: Missing setState on the REMOVE branch.
-    //    Removing a selection does NOT trigger a rebuild — UI is stale.
+    // ⚠️ PROBLEM 7: Missing setState on the REMOVE branch — UI stays stale.
     if (_selectedIds.contains(id)) {
       _selectedIds.remove(id); // ← No setState!
-      if (_selectedIds.isEmpty) {
-        setState(() => _isSelectionMode = false); // only setState for mode
-      }
+      if (_selectedIds.isEmpty) setState(() => _isSelectionMode = false);
     } else {
       setState(() {
         _isSelectionMode = true;
@@ -232,14 +188,11 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
     });
   }
 
-  // ─── Cart ───────────────────────────────────────────────────────────────────
-
   void _addToCart(MockProduct product) {
-    // ⚠️ PROBLEM 8: No undo for cart actions — was never added.
-    //    (Developer added favorites undo but forgot cart.)
+    // ⚠️ PROBLEM 8: No undo for cart — developer forgot to add it.
     setState(() {
       _cartQuantities[product.id] = (_cartQuantities[product.id] ?? 0) + 1;
-      _cartTotal += product.price; // ← Must keep in sync manually.
+      _cartTotal += product.price;
     });
   }
 
@@ -253,39 +206,25 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
         _cartQuantities[product.id] = qty - 1;
       }
       _cartTotal -= product.price;
-      // ⚠️ If product.price was changed via _editProductLocally AFTER this item
-      //    was added to the cart, _cartTotal will be wrong (wrong price subtracted).
+      // ⚠️ If price was locally edited after adding to cart, this subtraction is wrong.
     });
   }
-
-  // ─── Local edits (before saving to API) ─────────────────────────────────────
 
   void _editProductLocally(String id, String newName, double newPrice) {
     final idx = _allProducts.indexWhere((p) => p.id == id);
     if (idx == -1) return;
-
-    // ⚠️ PROBLEM 9: We mutate the object in _allProducts directly.
-    //    Now _filteredProducts and _displayedProducts hold a reference to the
-    //    SAME object (via the same List.from — but MockProduct is passed by ref).
-    //    The mutation is reflected everywhere BUT _cartTotal is not recalculated.
-    _allProducts[idx].price = newPrice;   // direct mutation
-    // _cartTotal is now stale — if product was in cart, total is WRONG.
-
+    // ⚠️ PROBLEM 9: Direct mutation then replace — _cartTotal is NOT recalculated.
     setState(() {
-      _allProducts[idx] = _allProducts[idx].copyWith(name: newName, price: newPrice);
-      _applyFilters(); // re-derives filtered/displayed lists — but cartTotal is NOT fixed
+      _allProducts[idx] =
+          _allProducts[idx].copyWith(name: newName, price: newPrice);
+      _applyFilters();
     });
   }
-
-  // ─── Undo ───────────────────────────────────────────────────────────────────
 
   void _undo() {
     if (_undoStack.isEmpty) return;
     final action = _undoStack.removeLast();
-
-    // ⚠️ PROBLEM 10: Undo must know about every action type.
-    //    Adding a new action type means touching BOTH the action handler
-    //    and this switch. Easy to miss. Cart has no undo at all.
+    // ⚠️ PROBLEM 10: Every new action type must be manually added here.
     setState(() {
       switch (action['type']) {
         case 'favorite':
@@ -303,8 +242,6 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
     });
   }
 
-  // ─── UI helpers ─────────────────────────────────────────────────────────────
-
   void _showUndoSnackbar(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -315,11 +252,8 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
     );
   }
 
-  // ── Derived values computed in-line (these at least are not stored) ──────────
   int get _totalCartItems =>
       _cartQuantities.values.fold(0, (sum, qty) => sum + qty);
-
-  // ─── Build ──────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -346,7 +280,8 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
       foregroundColor: Colors.white,
       actions: [
         if (_isSelectionMode)
-          IconButton(icon: const Icon(Icons.close), onPressed: _clearSelection),
+          IconButton(
+              icon: const Icon(Icons.close), onPressed: _clearSelection),
         if (_undoStack.isNotEmpty)
           IconButton(icon: const Icon(Icons.undo), onPressed: _undo),
         IconButton(
@@ -365,7 +300,8 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
           hintText: 'Search products…',
           prefixIcon: const Icon(Icons.search),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-          contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
+          contentPadding:
+              const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
         ),
         onChanged: _onSearchChanged,
       ),
@@ -379,9 +315,15 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         children: [
-          _CategoryChip(label: 'All', selected: _selectedCategory == null, onTap: () => _selectCategory(null)),
+          CategoryChipOop(
+              label: 'All',
+              selected: _selectedCategory == null,
+              onTap: () => _selectCategory(null)),
           for (final cat in kCategories)
-            _CategoryChip(label: cat, selected: _selectedCategory == cat, onTap: () => _selectCategory(cat)),
+            CategoryChipOop(
+                label: cat,
+                selected: _selectedCategory == cat,
+                onTap: () => _selectCategory(cat)),
         ],
       ),
     );
@@ -398,7 +340,8 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
             Padding(
               padding: const EdgeInsets.only(right: 6),
               child: ChoiceChip(
-                label: Text(opt.label, style: const TextStyle(fontSize: 11)),
+                label:
+                    Text(opt.label, style: const TextStyle(fontSize: 11)),
                 selected: _sortBy == opt,
                 onSelected: (_) => _selectSort(opt),
               ),
@@ -421,7 +364,8 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
             const SizedBox(height: 12),
             Text(_error!, textAlign: TextAlign.center),
             const SizedBox(height: 16),
-            ElevatedButton(onPressed: _loadProducts, child: const Text('Retry')),
+            ElevatedButton(
+                onPressed: _loadProducts, child: const Text('Retry')),
           ],
         ),
       );
@@ -447,15 +391,15 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
         itemCount: _displayedProducts.length + (_hasMore ? 1 : 0),
         itemBuilder: (context, index) {
           if (index == _displayedProducts.length) {
-            // Load-more trigger
-            WidgetsBinding.instance.addPostFrameCallback((_) => _loadMore());
+            WidgetsBinding.instance
+                .addPostFrameCallback((_) => _loadMore());
             return const Padding(
               padding: EdgeInsets.all(16),
               child: Center(child: CircularProgressIndicator()),
             );
           }
           final p = _displayedProducts[index];
-          return _ProductCardOop(
+          return ProductCardOop(
             product: p,
             isSelected: _selectedIds.contains(p.id),
             isFavorite: _favoriteIds.contains(p.id),
@@ -492,15 +436,18 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
 
   void _showProductDetail(MockProduct p) {
     final nameCtrl = TextEditingController(text: p.name);
-    final priceCtrl = TextEditingController(text: p.price.toStringAsFixed(2));
+    final priceCtrl =
+        TextEditingController(text: p.price.toStringAsFixed(2));
 
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (_) => Padding(
         padding: EdgeInsets.only(
           bottom: MediaQuery.of(context).viewInsets.bottom,
-          left: 16, right: 16, top: 16,
+          left: 16,
+          right: 16,
+          top: 16,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -508,16 +455,21 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
           children: [
             Text(p.name, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 8),
-            Text(p.description, style: const TextStyle(color: Colors.grey)),
+            Text(p.description,
+                style: const TextStyle(color: Colors.grey)),
             const SizedBox(height: 16),
             const Text('Edit locally (before save):',
                 style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
-            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Name')),
+            TextField(
+                controller: nameCtrl,
+                decoration:
+                    const InputDecoration(labelText: 'Name')),
             const SizedBox(height: 8),
             TextField(
               controller: priceCtrl,
-              decoration: const InputDecoration(labelText: 'Price', prefixText: '\$'),
+              decoration: const InputDecoration(
+                  labelText: 'Price', prefixText: '\$'),
               keyboardType: TextInputType.number,
             ),
             const SizedBox(height: 16),
@@ -530,7 +482,8 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
                 ),
                 ElevatedButton(
                   onPressed: () {
-                    final newPrice = double.tryParse(priceCtrl.text) ?? p.price;
+                    final newPrice =
+                        double.tryParse(priceCtrl.text) ?? p.price;
                     _editProductLocally(p.id, nameCtrl.text, newPrice);
                     Navigator.pop(context);
                   },
@@ -542,16 +495,18 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      priceCtrl.dispose();
+    });
   }
 
   void _showCartSheet() {
     showModalBottomSheet(
       context: context,
       builder: (_) => StatefulBuilder(
-        // ⚠️ PROBLEM 11: We need a nested StatefulBuilder because the cart
-        //    state lives in the PARENT widget. The bottom sheet can't observe
-        //    parent state changes without this workaround.
+        // ⚠️ PROBLEM 11: StatefulBuilder workaround needed because the cart
+        //    state lives in the parent widget, not an observable stream.
         builder: (ctx, innerSetState) {
           final cartProducts = _allProducts
               .where((p) => _cartQuantities.containsKey(p.id))
@@ -560,7 +515,9 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
             children: [
               const Padding(
                 padding: EdgeInsets.all(16),
-                child: Text('Cart', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                child: Text('Cart',
+                    style: TextStyle(
+                        fontSize: 20, fontWeight: FontWeight.bold)),
               ),
               Expanded(
                 child: ListView(
@@ -568,22 +525,21 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
                     for (final p in cartProducts)
                       ListTile(
                         title: Text(p.name),
-                        subtitle: Text('\$${p.price.toStringAsFixed(2)} × ${_cartQuantities[p.id]}'),
+                        subtitle: Text(
+                            '\$${p.price.toStringAsFixed(2)} × ${_cartQuantities[p.id]}'),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             IconButton(
                               icon: const Icon(Icons.remove),
-                              onPressed: () {
-                                innerSetState(() => _removeFromCart(p));
-                              },
+                              onPressed: () =>
+                                  innerSetState(() => _removeFromCart(p)),
                             ),
                             Text('${_cartQuantities[p.id] ?? 0}'),
                             IconButton(
                               icon: const Icon(Icons.add),
-                              onPressed: () {
-                                innerSetState(() => _addToCart(p));
-                              },
+                              onPressed: () =>
+                                  innerSetState(() => _addToCart(p)),
                             ),
                           ],
                         ),
@@ -597,8 +553,11 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     // ⚠️ _cartTotal is the stored field — could be wrong after local edits.
-                    Text('Total: \$${_cartTotal.toStringAsFixed(2)}',
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    Text(
+                      'Total: \$${_cartTotal.toStringAsFixed(2)}',
+                      style: const TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
                     ElevatedButton(
                       onPressed: () {},
                       child: const Text('Checkout'),
@@ -612,180 +571,4 @@ class _CatalogScreenOopState extends State<CatalogScreenOop> {
       ),
     );
   }
-}
-
-// ─── Inline widgets ─────────────────────────────────────────────────────────
-// ⚠️ PROBLEM 12: Private helper widgets in the same file break the
-//    "one widget per file" rule. They're here because they depend on the
-//    parent's callbacks, making them tightly coupled — they can't be reused
-//    elsewhere without copying the callback signatures.
-
-class _CategoryChip extends StatelessWidget {
-  const _CategoryChip({required this.label, required this.selected, required this.onTap});
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: FilterChip(
-        label: Text(label),
-        selected: selected,
-        onSelected: (_) => onTap(),
-        selectedColor: const Color(0xFFE53935).withValues(alpha: 0.2),
-      ),
-    );
-  }
-}
-
-class _ProductCardOop extends StatelessWidget {
-  const _ProductCardOop({
-    required this.product,
-    required this.isSelected,
-    required this.isFavorite,
-    required this.cartQty,
-    required this.isSelectionMode,
-    required this.onTap,
-    required this.onLongPress,
-    required this.onFavorite,
-    required this.onAddToCart,
-    required this.onRemoveFromCart,
-  });
-
-  final MockProduct product;
-  final bool isSelected;
-  final bool isFavorite;
-  final int cartQty;
-  final bool isSelectionMode;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-  final VoidCallback onFavorite;
-  final VoidCallback onAddToCart;
-  final VoidCallback onRemoveFromCart;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: isSelected
-            ? const BorderSide(color: Color(0xFFE53935), width: 2)
-            : BorderSide.none,
-      ),
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              if (isSelectionMode)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Icon(
-                    isSelected ? Icons.check_circle : Icons.circle_outlined,
-                    color: isSelected ? const Color(0xFFE53935) : Colors.grey,
-                  ),
-                ),
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: _categoryColor(product.category).withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(_categoryIcon(product.category),
-                    color: _categoryColor(product.category), size: 28),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(product.name,
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                    const SizedBox(height: 2),
-                    Text(product.category,
-                        style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        const Icon(Icons.star, size: 13, color: Colors.amber),
-                        Text(' ${product.rating}',
-                            style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                        const Spacer(),
-                        Text('\$${product.price.toStringAsFixed(2)}',
-                            style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                                color: Color(0xFFE53935))),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Column(
-                children: [
-                  IconButton(
-                    icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border,
-                        color: isFavorite ? Colors.red : Colors.grey, size: 20),
-                    onPressed: onFavorite,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                  ),
-                  const SizedBox(height: 4),
-                  if (cartQty == 0)
-                    IconButton(
-                      icon: const Icon(Icons.add_shopping_cart, size: 20, color: Color(0xFFE53935)),
-                      onPressed: onAddToCart,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                    )
-                  else
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        GestureDetector(
-                          onTap: onRemoveFromCart,
-                          child: const Icon(Icons.remove_circle, size: 18, color: Colors.grey),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: Text('$cartQty', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                        ),
-                        GestureDetector(
-                          onTap: onAddToCart,
-                          child: const Icon(Icons.add_circle, size: 18, color: Color(0xFFE53935)),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Color _categoryColor(String cat) => switch (cat) {
-        'Electronics' => Colors.blue,
-        'Accessories' => Colors.green,
-        'Furniture' => Colors.orange,
-        'Books' => Colors.purple,
-        _ => Colors.grey,
-      };
-
-  IconData _categoryIcon(String cat) => switch (cat) {
-        'Electronics' => Icons.devices,
-        'Accessories' => Icons.cable,
-        'Furniture' => Icons.chair,
-        'Books' => Icons.menu_book,
-        _ => Icons.inventory_2,
-      };
 }

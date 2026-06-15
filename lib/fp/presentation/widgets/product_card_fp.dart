@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:functional_programming/fp/domain/product.dart';
+import 'package:functional_programming/fp/presentation/widgets/cart_and_favorite_controls_fp.dart';
+import 'package:functional_programming/fp/presentation/widgets/product_icon_fp.dart';
 
 class ProductCardFp extends StatelessWidget {
   const ProductCardFp({
@@ -55,7 +57,7 @@ class ProductCardFp extends StatelessWidget {
                     color: isSelected ? const Color(0xFF1565C0) : Colors.grey,
                   ),
                 ),
-              _ProductIcon(category: product.category),
+              ProductIconFp(category: product.category),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -80,7 +82,8 @@ class ProductCardFp extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(product.category,
-                        style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                        style:
+                            const TextStyle(fontSize: 11, color: Colors.grey)),
                     const SizedBox(height: 4),
                     Row(
                       children: [
@@ -100,7 +103,7 @@ class ProductCardFp extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              _CartAndFavoriteControls(
+              CartAndFavoriteControlsFp(
                 isFavorite: isFavorite,
                 cartQty: cartQty,
                 onFavorite: onFavorite,
@@ -111,105 +114,6 @@ class ProductCardFp extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _ProductIcon extends StatelessWidget {
-  const _ProductIcon({required this.category});
-  final String category;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = _color(category);
-    return Container(
-      width: 56,
-      height: 56,
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Icon(_icon(category), color: color, size: 28),
-    );
-  }
-
-  Color _color(String cat) => switch (cat) {
-        'Electronics' => Colors.blue,
-        'Accessories' => Colors.green,
-        'Furniture' => Colors.orange,
-        'Books' => Colors.purple,
-        _ => Colors.grey,
-      };
-
-  IconData _icon(String cat) => switch (cat) {
-        'Electronics' => Icons.devices,
-        'Accessories' => Icons.cable,
-        'Furniture' => Icons.chair,
-        'Books' => Icons.menu_book,
-        _ => Icons.inventory_2,
-      };
-}
-
-class _CartAndFavoriteControls extends StatelessWidget {
-  const _CartAndFavoriteControls({
-    required this.isFavorite,
-    required this.cartQty,
-    required this.onFavorite,
-    required this.onAddToCart,
-    required this.onRemoveFromCart,
-  });
-
-  final bool isFavorite;
-  final int cartQty;
-  final VoidCallback onFavorite;
-  final VoidCallback onAddToCart;
-  final VoidCallback onRemoveFromCart;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        IconButton(
-          icon: Icon(
-            isFavorite ? Icons.favorite : Icons.favorite_border,
-            color: isFavorite ? Colors.red : Colors.grey,
-            size: 20,
-          ),
-          onPressed: onFavorite,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(),
-        ),
-        const SizedBox(height: 4),
-        if (cartQty == 0)
-          IconButton(
-            icon: const Icon(Icons.add_shopping_cart,
-                size: 20, color: Color(0xFF1565C0)),
-            onPressed: onAddToCart,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(),
-          )
-        else
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GestureDetector(
-                onTap: onRemoveFromCart,
-                child: const Icon(Icons.remove_circle, size: 18, color: Colors.grey),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text('$cartQty',
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.bold)),
-              ),
-              GestureDetector(
-                onTap: onAddToCart,
-                child: const Icon(Icons.add_circle,
-                    size: 18, color: Color(0xFF1565C0)),
-              ),
-            ],
-          ),
-      ],
     );
   }
 }
