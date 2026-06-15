@@ -1,24 +1,21 @@
 import '../entities/form_field_entity.dart';
+import '../strategies/form_field_validation_registry.dart';
 
-/// Returns the id of the first invalid field, or null if all are valid.
-/// A field is invalid when its trimmed value is empty, or when its type is
-/// [FormFieldType.number] and the value is not a valid number.
+/// Iterates fields in order and delegates validation to the registered strategy
+/// for each field's type. Returns the id of the first invalid field, or null.
 class ValidateFormFieldsUseCase {
-  const ValidateFormFieldsUseCase();
+  const ValidateFormFieldsUseCase(this._registry);
+
+  final FormFieldValidationRegistry _registry;
 
   String? call({
     required List<FormFieldEntity> fields,
     required Map<String, String> values,
   }) {
     for (final field in fields) {
-      final value = values[field.id]?.trim() ?? '';
-
-      if (value.isEmpty) return field.id;
-
-      if (field.type == FormFieldType.number &&
-          double.tryParse(value) == null) {
-        return field.id;
-      }
+      final value = values[field.id] ?? '';
+      final error = _registry.of(field.type).validate(value);
+      if (error != null) return field.id;
     }
     return null;
   }

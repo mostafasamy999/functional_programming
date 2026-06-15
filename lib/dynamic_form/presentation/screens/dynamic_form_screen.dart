@@ -5,8 +5,10 @@ import '../../bloc/dynamic_form_cubit.dart';
 import '../../bloc/dynamic_form_state.dart';
 import '../../data/repositories/dynamic_form_repository_impl.dart';
 import '../../domain/entities/form_field_entity.dart';
+import '../../domain/strategies/form_field_validation_registry.dart';
 import '../../domain/use_cases/get_form_fields_use_case.dart';
 import '../../domain/use_cases/validate_form_fields_use_case.dart';
+import '../strategies/form_field_ui_registry.dart';
 import '../widgets/dynamic_form_field_widget.dart';
 
 class DynamicFormScreen extends StatelessWidget {
@@ -17,7 +19,9 @@ class DynamicFormScreen extends StatelessWidget {
     return BlocProvider(
       create: (_) => DynamicFormCubit(
         getFormFields: GetFormFieldsUseCase(DynamicFormRepositoryImpl()),
-        validateFormFields: const ValidateFormFieldsUseCase(),
+        validateFormFields: ValidateFormFieldsUseCase(
+          const FormFieldValidationRegistry(),
+        ),
       )..loadFields(),
       child: const DynamicFormView(),
     );
@@ -32,7 +36,9 @@ class DynamicFormView extends StatefulWidget {
 }
 
 class _DynamicFormViewState extends State<DynamicFormView> {
-  // Keyed by field id — populated once fields are loaded.
+  // Both registries are stateless singletons — created once, shared with widgets.
+  final _uiRegistry = const FormFieldUiRegistry();
+
   final Map<String, TextEditingController> _controllers = {};
   final Map<String, FocusNode> _focusNodes = {};
 
@@ -65,7 +71,6 @@ class _DynamicFormViewState extends State<DynamicFormView> {
         listener: (context, state) {
           switch (state) {
             case DynamicFormInvalidField(:final invalidFieldId):
-              // Only the UI knows about focus nodes — keep that contract here.
               _focusNodes[invalidFieldId]?.requestFocus();
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text('Please fill in "$invalidFieldId"')),
@@ -116,6 +121,7 @@ class _DynamicFormViewState extends State<DynamicFormView> {
                 field: field,
                 controller: _controllers[field.id]!,
                 focusNode: _focusNodes[field.id]!,
+                uiRegistry: _uiRegistry,
               );
             },
           ),

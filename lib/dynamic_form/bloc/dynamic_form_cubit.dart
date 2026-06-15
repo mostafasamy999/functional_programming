@@ -28,20 +28,11 @@ class DynamicFormCubit extends Cubit<DynamicFormState> {
     }
   }
 
-  /// [values] is a snapshot of every controller's text at submission time,
-  /// keyed by field id. The UI collects this map and passes it in — the
-  /// Cubit never touches controllers or focus nodes directly.
   void submit(Map<String, String> values) {
-    final invalidId = _validateFormFields(
-      fields: _fields,
-      values: values,
-    );
+    final invalidId = _validateFormFields(fields: _fields, values: values);
 
     if (invalidId != null) {
-      emit(DynamicFormInvalidField(
-        fields: _fields,
-        invalidFieldId: invalidId,
-      ));
+      emit(DynamicFormInvalidField(fields: _fields, invalidFieldId: invalidId));
       return;
     }
 
