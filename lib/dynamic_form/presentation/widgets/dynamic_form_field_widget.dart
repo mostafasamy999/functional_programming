@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../domain/entities/form_field_entity.dart';
 import '../strategies/form_field_ui_registry.dart';
 
+/// Knows nothing about field types. Resolves the strategy for [field.type]
+/// and delegates all rendering to it — adding a new type never touches this file.
 class DynamicFormFieldWidget extends StatelessWidget {
   const DynamicFormFieldWidget({
     super.key,
@@ -19,19 +21,13 @@ class DynamicFormFieldWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final uiStrategy = uiRegistry.of(field.type);
-
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 16),
-      child: TextField(
-        controller: controller,
-        focusNode: focusNode,
-        keyboardType: uiStrategy.keyboardType,
-        decoration: InputDecoration(
-          labelText: field.label,
-          border: const OutlineInputBorder(),
-        ),
-      ),
+      child: uiRegistry.of(field.type).buildField(
+            label: field.label,
+            controller: controller,
+            focusNode: focusNode,
+          ),
     );
   }
 }
